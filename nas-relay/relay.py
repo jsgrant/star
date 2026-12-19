@@ -104,7 +104,8 @@ class Handler(BaseHTTPRequestHandler):
     def _authorized(self) -> bool:
         header = self.headers.get("Authorization", "")
         token = header[7:] if header.startswith("Bearer ") else ""
-        return bool(APP_TOKEN) and hmac.compare_digest(token, APP_TOKEN)
+        # 바이트로 비교: 한글 등 영문이 아닌 문자가 섞여 있어도 오류 없이 "인증 실패"로 처리
+        return bool(APP_TOKEN) and hmac.compare_digest(token.strip().encode(), APP_TOKEN.encode())
 
     def _json_body(self) -> dict:
         length = int(self.headers.get("Content-Length") or 0)
@@ -116,6 +117,13 @@ class Handler(BaseHTTPRequestHandler):
             return {}
 
     def do_GET(self):
+        try:
+            self._get()
+        except Exception as e:  # 연결을 끊지 말고 원인을 앱에 알려줌
+            print(f"GET {self.path} 처리 중 오류: {e!r}", flush=True)
+            self._send(500, {"error": f"NAS 중계 서버 오류: {type(e).__name__}"})
+
+    def _get(self):
         if self.path == "/health":
             return self._send(200, {"ok": True})
         if not self._authorized():
@@ -125,6 +133,13 @@ class Handler(BaseHTTPRequestHandler):
         self._send(404, {"error": "not found"})
 
     def do_POST(self):
+        try:
+            self._post()
+        except Exception as e:
+            print(f"POST {self.path} 처리 중 오류: {e!r}", flush=True)
+            self._send(500, {"error": f"NAS 중계 서버 오류: {type(e).__name__}"})
+
+    def _post(self):
         if not self._authorized():
             return self._send(401, {"error": "인증 실패"})
         body = self._json_body()
@@ -151,6 +166,9 @@ def main():
                               ("AGENT_TOKEN", AGENT_TOKEN)) if not v]
     if missing:
         raise SystemExit(f"환경변수가 비어 있습니다: {', '.join(missing)}")
+    for name, value in (("APP_TOKEN", APP_TOKEN), ("AGENT_TOKEN", AGENT_TOKEN)):
+        if not value.isascii() or value.startswith("여기에"):
+            raise SystemExit(f"{name} 에 예시 값이나 한글이 들어 있습니다. 영문/숫자로 된 토큰으로 바꾸세요.")
     build_magic_packet(PC_MAC)
     try:
         server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)

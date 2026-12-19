@@ -63,6 +63,13 @@ class RelayTest(unittest.TestCase):
     def tearDownClass(cls):
         cls.relay.shutdown()
 
+    def test_non_ascii_token_is_401_not_crash(self):
+        # 예전에는 한글/특수문자 토큰에서 서버가 연결을 끊어 앱이 "연결할 수 없습니다"를 표시했음
+        code, _ = call("GET", "/api/status", token="tokén")
+        self.assertEqual(code, 401)
+        code, _ = call("GET", "/api/status", token=" app-secret ")
+        self.assertEqual(code, 200)
+
     def test_magic_packet(self):
         p = relay.build_magic_packet("AA-BB-CC-DD-EE-FF")
         self.assertEqual(len(p), 102)
