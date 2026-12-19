@@ -18,11 +18,17 @@ enum class Power { ON, OFF }
 
 class RelayException(message: String) : Exception(message)
 
+/** 사용자에게 보여 줄 실제 원인: 예) "SocketTimeoutException: connect timed out" */
+internal fun describe(e: Throwable): String {
+    val root = generateSequence(e) { it.cause }.last()
+    return "${root.javaClass.simpleName}: ${root.message ?: "원인 정보 없음"}"
+}
+
 /** Talks to the NAS relay over HTTP (via Tailscale outside home). */
 class RelayClient(private val baseUrl: String, private val token: String) {
 
     suspend fun status(): PcStatus {
-        val json = request("GET", "/api/status", timeoutMs = 6000)
+        val json = request("GET", "/api/status", timeoutMs = 10000)
         return PcStatus(
             power = if (json.optString("power") == "on") Power.ON else Power.OFF,
             agent = json.optBoolean("agent"),
@@ -72,7 +78,12 @@ class RelayClient(private val baseUrl: String, private val token: String) {
         } catch (e: RelayException) {
             throw e
         } catch (e: IOException) {
-            throw RelayException("NAS에 연결할 수 없습니다. Tailscale 연결을 확인하세요")
+            throw RelayException(
+                "NAS에 연결할 수 없습니다. Tailscale 연결을 확인하세요\n(${describe(e)})"
+            )
+        } catch (e: RuntimeException) {
+            // 예: 토큰에 헤더로 보낼 수 없는 문자가 있거나, 앱 네트워크 권한이 막힌 경우
+            throw RelayException("요청을 보낼 수 없습니다\n(${describe(e)})")
         } finally {
             conn.disconnect()
         }
