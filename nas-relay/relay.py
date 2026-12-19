@@ -85,6 +85,8 @@ def agent_raw(method: str, path: str, body: bytes | None = None, timeout: float 
     except urllib.error.HTTPError as e:
         if e.code == 401:
             raise AgentError(502, "PC 에이전트가 요청을 거부했습니다. NAS의 AGENT_TOKEN 과 PC에 설치할 때 쓴 토큰이 같은지 확인하세요")
+        if e.code == 404:
+            raise AgentError(502, "PC 에이전트가 예전 버전입니다. PC에서 새 install.ps1 을 다시 실행하세요")
         try:
             message = json.loads(e.read() or b"{}").get("error") or f"PC 에이전트 오류 ({e.code})"
         except ValueError:

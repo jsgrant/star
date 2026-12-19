@@ -196,6 +196,24 @@ class RelayTest(unittest.TestCase):
             agent.shutdown()
             agent.server_close()
 
+    def test_old_agent_is_explained(self):
+        agent = ThreadingHTTPServer(("127.0.0.1", 18788), FakeAgent)
+        threading.Thread(target=agent.serve_forever, daemon=True).start()
+        orig = FakeAgent.do_GET
+        def not_found(handler):
+            handler.send_response(404)
+            handler.send_header("Content-Length", "0")
+            handler.end_headers()
+        FakeAgent.do_GET = not_found
+        try:
+            status, body = call("GET", "/api/metrics")
+            self.assertEqual(status, 502)
+            self.assertIn("예전 버전", body["error"])
+        finally:
+            FakeAgent.do_GET = orig
+            agent.shutdown()
+            agent.server_close()
+
     def test_bad_json_is_400(self):
         req = urllib.request.Request("http://127.0.0.1:18787/api/shutdown", data=b"not json", method="POST")
         req.add_header("Authorization", "Bearer app-secret")

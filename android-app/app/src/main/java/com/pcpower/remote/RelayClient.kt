@@ -158,6 +158,9 @@ class RelayClient(private val baseUrl: String, private val token: String) {
                 throw RelayException(
                     when {
                         code == 401 -> "앱 토큰이 맞지 않습니다. 설정을 확인하세요"
+                        // 중계 서버가 이 기능을 모름 = NAS 의 relay.py 가 예전 버전
+                        code == 404 && err == "not found" ->
+                            "NAS 중계 서버가 예전 버전입니다. 새 relay.py 를 올리고 작업 스케줄러 작업을 다시 실행하세요"
                         !err.isNullOrBlank() -> err
                         else -> "NAS 오류 ($code)"
                     }
