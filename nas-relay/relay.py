@@ -125,7 +125,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _get(self):
         if self.path == "/health":
-            return self._send(200, {"ok": True})
+            return self._send(200, {"ok": True, "version": 2})
         if not self._authorized():
             return self._send(401, {"error": "인증 실패"})
         if self.path == "/api/status":
