@@ -1,4 +1,4 @@
-<#
+﻿<#
   PC Power Remote 에이전트 설치 스크립트
   관리자 권한 PowerShell 에서 실행:
     powershell -ExecutionPolicy Bypass -File .\install.ps1 -NasIp 172.30.1.20 -Token "에이전트토큰"
