@@ -9,3 +9,5 @@ pc-agent/publish/
 pc-agent/out/
 __pycache__/
 dist/
+desktop-app/bin/
+desktop-app/obj/
