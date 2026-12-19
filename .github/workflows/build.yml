@@ -1,0 +1,44 @@
+name: build
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  nas-relay:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: python test_relay.py
+        working-directory: nas-relay
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.13" }
+      - run: gradle assembleRelease testDebugUnitTest
+        working-directory: android-app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PcPower-android-apk
+          path: android-app/app/build/outputs/apk/release/*.apk
+
+  pc-agent:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: "8.0.x" }
+      - run: dotnet publish -c Release -o out && cp install.ps1 out/
+        working-directory: pc-agent
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PcPowerAgent-windows
+          path: |
+            pc-agent/out/PcPowerAgent.exe
+            pc-agent/out/install.ps1

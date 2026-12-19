@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.PcPower" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#FF05090A</item>
+        <item name="android:statusBarColor">#FF05090A</item>
+        <item name="android:navigationBarColor">#FF05090A</item>
+    </style>
+</resources>
