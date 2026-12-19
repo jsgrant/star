@@ -31,6 +31,9 @@ if (Get-Service $svc -ErrorAction SilentlyContinue) {
   sc.exe delete $svc | Out-Null
   Start-Sleep 2
 }
+# 화면 도우미(같은 exe)가 남아 있으면 파일을 덮어쓸 수 없으므로 종료
+Get-Process PcPowerAgent -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Start-Sleep 1
 
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 Copy-Item "$PSScriptRoot\PcPowerAgent.exe" $dir -Force

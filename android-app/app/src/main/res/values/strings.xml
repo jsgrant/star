@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">PC 전원</string>
+    <string name="widget_description">PC를 켜고 끄는 버튼</string>
+    <string name="tile_label">PC 전원</string>
 </resources>

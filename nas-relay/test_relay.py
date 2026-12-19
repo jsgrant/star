@@ -32,12 +32,47 @@ class FakeAgent(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        self._reply({"hostname": "MY-PC", "pendingShutdown": False})
+        if self.headers.get("Authorization") != "Bearer agent-secret":
+            return self._reply({})
+        if self.path.startswith("/screen"):
+            FakeAgent.calls.append((self.path, None))
+            body = b"\xff\xd8fakejpeg"
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("X-Screen-Width", "2560")
+            self.send_header("X-Screen-Height", "1440")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path == "/metrics":
+            return self._reply({"cpu": 12.5, "ram": {"percent": 40}})
+        if self.path == "/windows":
+            return self._reply([{"id": 132456, "title": "메모장", "active": True}])
+        if self.path == "/apps":
+            return self._reply([{"id": 0, "name": "Chrome", "hasIcon": True}])
+        if self.path == "/launch-missing":
+            return self._reply({})
+        self._reply({"hostname": "MY-PC", "pendingShutdown": False, "screen": True})
 
     def do_POST(self):
         length = int(self.headers.get("Content-Length") or 0)
         FakeAgent.calls.append((self.path, json.loads(self.rfile.read(length) or b"{}")))
+        if self.path == "/launch" and FakeAgent.calls[-1][1].get("id") == 9:
+            body = json.dumps({"error": "없는 프로그램입니다"}).encode()
+            self.send_response(400)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         self._reply({"scheduled": True})
+
+
+def call_raw(path, token="app-secret"):
+    req = urllib.request.Request(f"http://127.0.0.1:18787{path}")
+    req.add_header("Authorization", f"Bearer {token}")
+    with urllib.request.urlopen(req, timeout=5) as r:
+        return r.status, r.headers, r.read()
 
 
 def call(method, path, token="app-secret", body=None):
@@ -117,14 +152,81 @@ class RelayTest(unittest.TestCase):
         try:
             status, body = call("GET", "/api/status")
             self.assertEqual((status, body["power"], body["hostname"]), (200, "on", "MY-PC"))
+            self.assertTrue(body["screen"])
+            # 예약 종료는 최대 24시간
             status, body = call("POST", "/api/shutdown", body={"delaySeconds": 99999})
             self.assertEqual(status, 200)
-            self.assertEqual(FakeAgent.calls[-1], ("/shutdown", {"delaySeconds": 3600}))
-            self.assertEqual(call("POST", "/api/cancel")[0], 200)
-            self.assertEqual(FakeAgent.calls[-1][0], "/cancel")
+            self.assertEqual(FakeAgent.calls[-1], ("/shutdown", {"delaySeconds": 86400}))
+            self.assertEqual(call("POST", "/api/restart", body={"delaySeconds": 30})[0], 200)
+            self.assertEqual(FakeAgent.calls[-1], ("/restart", {"delaySeconds": 30}))
+            for action in ("cancel", "sleep", "lock"):
+                self.assertEqual(call("POST", f"/api/{action}")[0], 200)
+                self.assertEqual(FakeAgent.calls[-1][0], f"/{action}")
+            # 모니터링, 프로그램 목록
+            self.assertEqual(call("GET", "/api/metrics")[1]["cpu"], 12.5)
+            self.assertEqual(call("GET", "/api/apps")[1]["items"][0]["name"], "Chrome")
+            # 프로그램 실행: 에이전트의 오류 메시지를 그대로 전달
+            self.assertEqual(call("POST", "/api/launch", body={"id": 2})[0], 200)
+            self.assertEqual(FakeAgent.calls[-1], ("/launch", {"id": 2}))
+            status, body = call("POST", "/api/launch", body={"id": 9})
+            self.assertEqual((status, body["error"]), (400, "없는 프로그램입니다"))
+            self.assertEqual(call("POST", "/api/launch", body={"id": "x"})[0], 400)
+            # 화면: JPEG 와 화면 크기 헤더를 그대로 전달, 크기/화질 범위 제한
+            status, headers, data = call_raw("/api/screen?w=99999&q=5")
+            self.assertEqual((status, data[:2], headers["X-Screen-Width"]), (200, b"\xff\xd8", "2560"))
+            self.assertEqual(FakeAgent.calls[-1][0], "/screen?w=3840&q=20")
+            # 작업 표시줄
+            self.assertEqual(call("GET", "/api/windows")[1]["items"][0]["title"], "메모장")
+            self.assertEqual(call("POST", "/api/windows/132456/activate")[0], 200)
+            self.assertEqual(FakeAgent.calls[-1][0], "/windows/132456/activate")
+            self.assertEqual(call("POST", "/api/windows/132456/format-disk")[0], 404)
+            # 입력 전달
+            event = {"type": "click", "x": 0.5, "y": 0.25, "button": "left"}
+            self.assertEqual(call("POST", "/api/input", body=event)[0], 200)
+            self.assertEqual(FakeAgent.calls[-1], ("/input", event))
         finally:
             agent.shutdown()
             agent.server_close()
+
+
+    def test_wrong_agent_token_is_explained(self):
+        agent = ThreadingHTTPServer(("127.0.0.1", 18788), FakeAgent)
+        threading.Thread(target=agent.serve_forever, daemon=True).start()
+        orig = relay.AGENT_TOKEN
+        relay.AGENT_TOKEN = "different"
+        try:
+            status, body = call("POST", "/api/shutdown")
+            self.assertEqual(status, 502)
+            self.assertIn("AGENT_TOKEN", body["error"])
+        finally:
+            relay.AGENT_TOKEN = orig
+            agent.shutdown()
+            agent.server_close()
+
+    def test_old_agent_is_explained(self):
+        agent = ThreadingHTTPServer(("127.0.0.1", 18788), FakeAgent)
+        threading.Thread(target=agent.serve_forever, daemon=True).start()
+        orig = FakeAgent.do_GET
+        def not_found(handler):
+            handler.send_response(404)
+            handler.send_header("Content-Length", "0")
+            handler.end_headers()
+        FakeAgent.do_GET = not_found
+        try:
+            status, body = call("GET", "/api/metrics")
+            self.assertEqual(status, 502)
+            self.assertIn("예전 버전", body["error"])
+        finally:
+            FakeAgent.do_GET = orig
+            agent.shutdown()
+            agent.server_close()
+
+    def test_bad_json_is_400(self):
+        req = urllib.request.Request("http://127.0.0.1:18787/api/shutdown", data=b"not json", method="POST")
+        req.add_header("Authorization", "Bearer app-secret")
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(req, timeout=5)
+        self.assertEqual(ctx.exception.code, 400)
 
 
 if __name__ == "__main__":
