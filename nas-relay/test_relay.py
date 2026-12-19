@@ -47,6 +47,8 @@ class FakeAgent(BaseHTTPRequestHandler):
             return
         if self.path == "/metrics":
             return self._reply({"cpu": 12.5, "ram": {"percent": 40}})
+        if self.path == "/windows":
+            return self._reply([{"id": 132456, "title": "메모장", "active": True}])
         if self.path == "/apps":
             return self._reply([{"id": 0, "name": "Chrome", "hasIcon": True}])
         if self.path == "/launch-missing":
@@ -173,6 +175,11 @@ class RelayTest(unittest.TestCase):
             status, headers, data = call_raw("/api/screen?w=99999&q=5")
             self.assertEqual((status, data[:2], headers["X-Screen-Width"]), (200, b"\xff\xd8", "2560"))
             self.assertEqual(FakeAgent.calls[-1][0], "/screen?w=3840&q=20")
+            # 작업 표시줄
+            self.assertEqual(call("GET", "/api/windows")[1]["items"][0]["title"], "메모장")
+            self.assertEqual(call("POST", "/api/windows/132456/activate")[0], 200)
+            self.assertEqual(FakeAgent.calls[-1][0], "/windows/132456/activate")
+            self.assertEqual(call("POST", "/api/windows/132456/format-disk")[0], 404)
             # 입력 전달
             event = {"type": "click", "x": 0.5, "y": 0.25, "button": "left"}
             self.assertEqual(call("POST", "/api/input", body=event)[0], 200)

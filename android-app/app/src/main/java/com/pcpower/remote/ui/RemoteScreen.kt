@@ -90,6 +90,8 @@ fun RemoteScreen(
     var panY by remember { mutableFloatStateOf(0f) }
     var quality by remember { mutableStateOf(Quality.MID) }
     var showKeyboard by remember { mutableStateOf(false) }
+    // 창 이동 모드: 한 손가락으로 끌면 손가락 아래의 창 자체가 움직임
+    var moveWindowMode by remember { mutableStateOf(false) }
     var fps by remember { mutableFloatStateOf(0f) }
     val haptic = LocalHapticFeedback.current
     val currentClient by rememberUpdatedState(client)
@@ -154,14 +156,23 @@ fun RemoteScreen(
     }
 
     fun send(json: JSONObject) { events.trySend(json) }
-    fun point(type: String, o: Offset, button: String = "left"): Boolean {
-        val img = frame ?: return false
-        val p = toScreenFraction(
+    fun fraction(o: Offset): Pair<Double, Double>? {
+        val img = frame ?: return null
+        return toScreenFraction(
             o.x, o.y, box.width.toFloat(), box.height.toFloat(),
             img.width.toFloat(), img.height.toFloat(), zoom, panX, panY,
-        ) ?: return false
+        )
+    }
+    fun point(type: String, o: Offset, button: String = "left"): Boolean {
+        val p = fraction(o) ?: return false
         send(JSONObject().put("type", type).put("x", p.first).put("y", p.second).put("button", button))
         return true
+    }
+    fun moveWindow(at: Pair<Double, Double>, dx: Double, dy: Double) {
+        send(
+            JSONObject().put("type", "movewindow").put("x", at.first).put("y", at.second)
+                .put("dx", dx).put("dy", dy)
+        )
     }
     fun key(k: String) = send(JSONObject().put("type", "key").put("key", k))
     fun scroll(delta: Int) = send(JSONObject().put("type", "scroll").put("delta", delta))
@@ -204,17 +215,32 @@ fun RemoteScreen(
                     )
                 }
                 .pointerInput(Unit) {
-                    // 한 손가락 끌기 = 마우스 끌기, 두 손가락 = 확대/이동
+                    // 한 손가락 끌기 = 마우스 끌기 (창 이동 모드에서는 창 옮기기), 두 손가락 = 확대/이동
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
-                        var mode = 0 // 0: 아직 모름, 1: 마우스 끌기, 2: 확대/이동
+                        var mode = 0 // 0: 아직 모름, 1: 마우스 끌기, 2: 확대/이동, 3: 창 옮기기
                         var last = down.position
+                        var anchor: Pair<Double, Double>? = null // 창을 잡은 지점 (화면 비율)
+                        var pendX = 0.0
+                        var pendY = 0.0
+                        var lastSent = 0L
+                        fun flushMove() {
+                            val a = anchor ?: return
+                            if (pendX == 0.0 && pendY == 0.0) return
+                            moveWindow(a, pendX, pendY)
+                            // 창이 손가락을 따라 움직였으므로, 다음에는 옮긴 위치에서 창을 잡음
+                            anchor = (a.first + pendX).coerceIn(0.0, 1.0) to (a.second + pendY).coerceIn(0.0, 1.0)
+                            pendX = 0.0
+                            pendY = 0.0
+                            lastSent = System.currentTimeMillis()
+                        }
                         while (true) {
                             val event = awaitPointerEvent()
                             val pressed = event.changes.filter { it.pressed }
                             if (pressed.isEmpty()) break
                             if (pressed.size >= 2) {
                                 if (mode == 1) point("up", last)
+                                if (mode == 3) flushMove()
                                 mode = 2
                                 val newZoom = (zoom * event.calculateZoom()).coerceIn(1f, 5f)
                                 val pan = event.calculatePan()
@@ -225,8 +251,25 @@ fun RemoteScreen(
                             } else if (mode != 2) {
                                 val ch = pressed.first()
                                 if (mode == 0 && (ch.position - down.position).getDistance() > viewConfiguration.touchSlop) {
-                                    mode = 1
-                                    point("down", down.position)
+                                    if (moveWindowMode) {
+                                        mode = 3
+                                        anchor = fraction(down.position)
+                                        last = down.position
+                                    } else {
+                                        mode = 1
+                                        point("down", down.position)
+                                    }
+                                }
+                                if (mode == 3) {
+                                    val from = fraction(last)
+                                    val to = fraction(ch.position)
+                                    if (from != null && to != null) {
+                                        pendX += to.first - from.first
+                                        pendY += to.second - from.second
+                                    }
+                                    last = ch.position
+                                    if (System.currentTimeMillis() - lastSent >= 50) flushMove()
+                                    ch.consume()
                                 }
                                 if (mode == 1) {
                                     last = ch.position
@@ -236,6 +279,7 @@ fun RemoteScreen(
                             }
                         }
                         if (mode == 1) point("up", last)
+                        if (mode == 3) flushMove()
                     }
                 },
             contentAlignment = Alignment.Center,
@@ -267,6 +311,9 @@ fun RemoteScreen(
             }
         }
 
+        // 작업 표시줄: 열린 창 아이콘을 누르면 그 창으로 전환
+        Taskbar(client = currentClient, pcOn = pcOn, onMessage = currentOnMessage)
+
         // 도구 모음
         Row(
             Modifier
@@ -275,6 +322,12 @@ fun RemoteScreen(
                 .padding(horizontal = 10.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            Chip(if (moveWindowMode) "✥ 창 이동 켜짐" else "✥ 창 이동", selected = moveWindowMode) {
+                moveWindowMode = !moveWindowMode
+                currentOnMessage(
+                    if (moveWindowMode) "창 이동: 창을 손가락으로 끌면 창이 움직입니다" else "창 이동을 껐습니다"
+                )
+            }
             Chip("⌨ 키보드") { showKeyboard = !showKeyboard }
             Chip("▲ 스크롤") { scroll(3) }
             Chip("▼ 스크롤") { scroll(-3) }
@@ -288,8 +341,10 @@ fun RemoteScreen(
             Chip("복사") { key("ctrl+c") }
             Chip("붙여넣기") { key("ctrl+v") }
             Chip("창 닫기") { key("alt+f4") }
-            Chip("🔊+") { key("volume up") }
-            Chip("🔉−") { key("volume down") }
+            Chip("⬜ 최대화") { key("win+up") }
+            Chip("▁ 최소화") { key("win+down") }
+            Chip("🔊+") { key("volup") }
+            Chip("🔉−") { key("voldown") }
             Chip("⏯") { key("playpause") }
             Chip("원래 크기") { zoom = 1f; panX = 0f; panY = 0f }
         }
@@ -325,7 +380,8 @@ fun RemoteScreen(
             }
         }
         Text(
-            "탭: 클릭 · 두 번 탭: 더블클릭 · 길게: 오른쪽 클릭 · 끌기: 마우스 끌기 · 두 손가락: 확대/이동",
+            if (moveWindowMode) "창 이동 모드: 창을 끌어서 옮기세요 · 두 손가락: 확대/이동"
+            else "탭: 클릭 · 두 번 탭: 더블클릭 · 길게: 오른쪽 클릭 · 끌기: 마우스 끌기 · 두 손가락: 확대/이동",
             color = Palette.Dim, fontSize = 11.sp,
             modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 6.dp),
         )
@@ -333,14 +389,15 @@ fun RemoteScreen(
 }
 
 @Composable
-private fun Chip(text: String, onClick: () -> Unit) {
+private fun Chip(text: String, selected: Boolean = false, onClick: () -> Unit) {
     Text(
         text,
-        color = Palette.Text,
+        color = if (selected) Palette.Bg else Palette.Text,
         fontSize = 14.sp,
+        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
         modifier = Modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(Palette.Card)
+            .background(if (selected) Palette.Green else Palette.Card)
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 10.dp),
     )

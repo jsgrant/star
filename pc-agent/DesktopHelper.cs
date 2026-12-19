@@ -41,8 +41,36 @@ static class DesktopHelper
 
         app.MapPost("/input", async (InputEvent ev) =>
         {
-            await worker.Run(() => { Input.Apply(ev); return true; });
-            return Results.Ok(new { ok = true });
+            var moved = await worker.Run(() => Input.Apply(ev));
+            return Results.Ok(new { ok = true, window = moved });
+        });
+
+        // 작업 표시줄: 열린 창 목록, 아이콘, 전환/최소화/최대화/닫기
+        app.MapGet("/windows", async () => Results.Ok(await worker.Run(Windows.List)));
+        app.MapGet("/windows/{id:long}/icon", async (long id) =>
+        {
+            var png = await worker.Run(() => Windows.Icon(id));
+            return png == null ? Results.NotFound() : Results.Bytes(png, "image/png");
+        });
+        app.MapPost("/windows/{id:long}/{action}", async (long id, string action) =>
+        {
+            Action<long> fn = action switch
+            {
+                "activate" => Windows.Activate,
+                "minimize" => Windows.Minimize,
+                "maximize" => Windows.ToggleMaximize,
+                "close" => Windows.Close,
+                _ => throw new ArgumentException("알 수 없는 창 동작: " + action),
+            };
+            try
+            {
+                await worker.Run(() => { fn(id); return true; });
+                return Results.Ok(new { ok = true });
+            }
+            catch (ArgumentException e)
+            {
+                return Results.Json(new { error = e.Message }, statusCode: 400);
+            }
         });
 
         app.Run();
@@ -157,14 +185,18 @@ class DesktopWorker
 }
 
 /// <summary>Input from the phone. x/y are 0..1 fractions of the primary screen.</summary>
-record InputEvent(string Type, double? X, double? Y, string? Button, int? Delta, string? Text, string? Key);
+/// movewindow: (x, y) 에 있는 창을 (dx, dy) 만큼 이동 (모두 화면 비율)
+record InputEvent(string Type, double? X, double? Y, string? Button, int? Delta, string? Text, string? Key, double? Dx = null, double? Dy = null);
 
 static class Input
 {
-    public static void Apply(InputEvent ev)
+    /// <summary>Returns the id of the moved window for "movewindow", otherwise null.</summary>
+    public static long? Apply(InputEvent ev)
     {
         switch (ev.Type)
         {
+            case "movewindow":
+                return ev.X is { } x && ev.Y is { } y ? Windows.MoveAt(x, y, ev.Dx ?? 0, ev.Dy ?? 0) : null;
             case "move": Move(ev); break;
             case "click": Move(ev); Click(ev.Button); break;
             case "doubleclick": Move(ev); Click(ev.Button); Click(ev.Button); break;
@@ -175,6 +207,7 @@ static class Input
             case "key": PressCombo(ev.Key ?? ""); break;
             default: throw new ArgumentException("알 수 없는 입력 종류: " + ev.Type);
         }
+        return null;
     }
 
     private static void Move(InputEvent ev)
@@ -216,7 +249,7 @@ static class Input
         ["left"] = 0x25, ["up"] = 0x26, ["right"] = 0x27, ["down"] = 0x28, ["delete"] = 0x2E,
         ["win"] = 0x5B, ["ctrl"] = 0x11, ["alt"] = 0x12, ["shift"] = 0x10, ["hangul"] = 0x15,
         ["f4"] = 0x73, ["f5"] = 0x74, ["f11"] = 0x7A,
-        ["volup"] = 0xAF, ["voldown"] = 0xAE, ["mute"] = 0xAD, ["playpause"] = 0xB3,
+        ["volup"] = 0xAF, ["voldown"] = 0xAE, ["volume up"] = 0xAF, ["volume down"] = 0xAE, ["mute"] = 0xAD, ["playpause"] = 0xB3,
     };
     private static readonly HashSet<ushort> Extended = [0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2E, 0x5B];
 

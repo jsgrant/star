@@ -137,19 +137,14 @@ app.MapGet("/screen", async (HttpContext ctx, HelperManager helper) =>
     await resp.Content.CopyToAsync(ctx.Response.Body);
 });
 
-app.MapPost("/input", async (HttpContext ctx, HelperManager helper) =>
-{
-    using var body = new StreamReader(ctx.Request.Body);
-    using var req = new HttpRequestMessage(HttpMethod.Post, "/input")
-    {
-        Content = new StringContent(await body.ReadToEndAsync(), Encoding.UTF8, "application/json"),
-    };
-    using var resp = await SendToHelper(helper, req);
-    if (resp == null) { await Error(ctx, 503, "화면 도우미가 아직 준비되지 않았습니다"); return; }
-    ctx.Response.StatusCode = (int)resp.StatusCode;
-    ctx.Response.ContentType = "application/json";
-    await resp.Content.CopyToAsync(ctx.Response.Body);
-});
+app.MapPost("/input", (HttpContext ctx, HelperManager helper) => ProxyToHelper(ctx, helper, HttpMethod.Post, "/input"));
+
+// 작업 표시줄 (창 목록 / 아이콘 / 전환)
+app.MapGet("/windows", (HttpContext ctx, HelperManager helper) => ProxyToHelper(ctx, helper, HttpMethod.Get, "/windows"));
+app.MapGet("/windows/{id:long}/icon", (HttpContext ctx, HelperManager helper, long id) =>
+    ProxyToHelper(ctx, helper, HttpMethod.Get, $"/windows/{id}/icon"));
+app.MapPost("/windows/{id:long}/{action}", (HttpContext ctx, HelperManager helper, long id, string action) =>
+    ProxyToHelper(ctx, helper, HttpMethod.Post, $"/windows/{id}/{Uri.EscapeDataString(action)}"));
 
 app.Run();
 
@@ -166,6 +161,21 @@ IResult Schedule(string action, string flag, PowerRequest? req)
     if (code != 0) return Results.Json(new { error = $"Windows가 {what} 요청을 거부했습니다 (코드 {code})" }, statusCode: 500);
     state.Set(action, DateTimeOffset.Now.AddSeconds(delay));
     return Results.Ok(new { scheduled = true, action, delaySeconds = delay, at = state.At });
+}
+
+async Task ProxyToHelper(HttpContext ctx, HelperManager helper, HttpMethod method, string path)
+{
+    using var req = new HttpRequestMessage(method, path);
+    if (method == HttpMethod.Post)
+    {
+        using var body = new StreamReader(ctx.Request.Body);
+        req.Content = new StringContent(await body.ReadToEndAsync(), Encoding.UTF8, "application/json");
+    }
+    using var resp = await SendToHelper(helper, req);
+    if (resp == null) { await Error(ctx, 503, "화면 도우미가 아직 준비되지 않았습니다"); return; }
+    ctx.Response.StatusCode = (int)resp.StatusCode;
+    ctx.Response.ContentType = resp.Content.Headers.ContentType?.ToString() ?? "application/json";
+    await resp.Content.CopyToAsync(ctx.Response.Body);
 }
 
 async Task<HttpResponseMessage?> SendToHelper(HelperManager helper, HttpRequestMessage req)

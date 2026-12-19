@@ -38,6 +38,9 @@ data class Metrics(
 
 data class PcApp(val id: Int, val name: String, val hasIcon: Boolean)
 
+/** PC 에서 열려 있는 창 (작업 표시줄 항목) */
+data class PcWindow(val id: Long, val title: String, val process: String?, val active: Boolean, val minimized: Boolean)
+
 data class ScreenFrame(val jpeg: ByteArray, val screenWidth: Int, val screenHeight: Int)
 
 class RelayException(message: String) : Exception(message)
@@ -122,6 +125,25 @@ class RelayClient(private val baseUrl: String, private val token: String) {
             r.headers["X-Screen-Height"]?.toIntOrNull() ?: 0,
         )
     }
+
+    suspend fun windows(): List<PcWindow> {
+        val items = request("GET", "/api/windows").json().optJSONArray("items") ?: JSONArray()
+        return (0 until items.length()).mapNotNull { i ->
+            val o = items.optJSONObject(i) ?: return@mapNotNull null
+            PcWindow(
+                id = o.optLong("id"),
+                title = o.optString("title"),
+                process = o.optStringOrNull("process"),
+                active = o.optBoolean("active"),
+                minimized = o.optBoolean("minimized"),
+            )
+        }
+    }
+
+    suspend fun windowIcon(id: Long): ByteArray = request("GET", "/api/windows/$id/icon").body
+
+    /** action: activate / minimize / maximize / close */
+    suspend fun windowAction(id: Long, action: String) { request("POST", "/api/windows/$id/$action") }
 
     suspend fun input(event: JSONObject) { request("POST", "/api/input", event, timeoutMs = 5000) }
 

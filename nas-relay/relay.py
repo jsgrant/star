@@ -9,6 +9,7 @@ Runs on the Synology NAS (always on, same LAN as the PC).
 - GET  /api/metrics   : CPU / GPU / RAM / network of the PC
 - GET  /api/apps, /api/apps/<n>/icon, POST /api/launch : program launcher
 - GET  /api/screen, POST /api/input : remote screen (JPEG frames + mouse/keyboard)
+- GET  /api/windows, /api/windows/<id>/icon, POST /api/windows/<id>/<action> : taskbar
 
 Every /api request needs the header  Authorization: Bearer <APP_TOKEN>.
 Standard library only, so the container needs nothing but Python.
@@ -129,8 +130,10 @@ def pc_status() -> dict:
 
 
 # 자주 불리는 요청은 성공하면 로그에 남기지 않음 (NAS 로그가 쌓이지 않게)
-QUIET_PATHS = ("/api/status", "/api/metrics", "/api/screen", "/api/input", "/api/apps")
+QUIET_PATHS = ("/api/status", "/api/metrics", "/api/screen", "/api/input", "/api/apps", "/api/windows")
 ICON_RE = re.compile(r"^/api/apps/(\d{1,3})/icon$")
+WINDOW_ICON_RE = re.compile(r"^/api/windows/(\d{1,20})/icon$")
+WINDOW_ACTION_RE = re.compile(r"^/api/windows/(\d{1,20})/(activate|minimize|maximize|close)$")
 POWER_ACTIONS = {"/api/shutdown": "/shutdown", "/api/restart": "/restart"}
 SIMPLE_ACTIONS = {"/api/cancel": "/cancel", "/api/sleep": "/sleep", "/api/lock": "/lock"}
 MAX_DELAY = 86400  # 예약 종료: 최대 24시간
@@ -192,7 +195,7 @@ class Handler(BaseHTTPRequestHandler):
     def _get(self):
         path, _, query = self.path.partition("?")
         if path == "/health":
-            return self._send(200, {"ok": True, "version": 3})
+            return self._send(200, {"ok": True, "version": 4})
         if not self._authorized():
             return self._send(401, {"error": "인증 실패: 앱 토큰을 확인하세요"})
         try:
@@ -205,6 +208,12 @@ class Handler(BaseHTTPRequestHandler):
             m = ICON_RE.match(path)
             if m:
                 _, headers, data = agent_raw("GET", f"/apps/{m.group(1)}/icon")
+                return self._send_bytes(200, data, headers.get("Content-Type", "image/png"))
+            if path == "/api/windows":
+                return self._send(200, agent_request("GET", "/windows"))
+            m = WINDOW_ICON_RE.match(path)
+            if m:
+                _, headers, data = agent_raw("GET", f"/windows/{m.group(1)}/icon")
                 return self._send_bytes(200, data, headers.get("Content-Type", "image/png"))
             if path == "/api/screen":
                 params = urllib.parse.parse_qs(query)
@@ -244,6 +253,10 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/launch":
                 app_id = int(self._json_body(raw).get("id"))
                 result = agent_request("POST", "/launch", {"id": app_id}, timeout=10)
+                return self._send(200, {"ok": True, **result})
+            m = WINDOW_ACTION_RE.match(self.path)
+            if m:
+                result = agent_request("POST", f"/windows/{m.group(1)}/{m.group(2)}", {})
                 return self._send(200, {"ok": True, **result})
             if self.path == "/api/input":
                 self._json_body(raw)  # 형식만 확인하고 그대로 전달
