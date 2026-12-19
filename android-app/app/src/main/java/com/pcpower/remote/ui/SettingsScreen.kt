@@ -11,7 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -58,13 +58,13 @@ fun SettingsScreen(
     var testing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
-    fun current() = AppSettings(url, token, delayText.toIntOrNull()?.coerceIn(0, 600) ?: 10)
+    fun current() = AppSettings(url.trim(), token.trim(), delayText.toIntOrNull()?.coerceIn(0, 600) ?: 10)
 
     Column(
         Modifier
             .fillMaxSize()
             .background(Palette.Bg)
-            .systemBarsPadding()
+            .statusBarsPadding()
             .imePadding()
             .verticalScroll(rememberScrollState())
             .padding(20.dp),
@@ -83,9 +83,10 @@ fun SettingsScreen(
             color = Palette.Sub, fontSize = 14.sp,
         )
 
-        Field("NAS 주소", url, { url = it }, "예: 100.101.102.103:8787", KeyboardType.Uri)
-        Field("앱 토큰", token, { token = it }, "APP_TOKEN 값", KeyboardType.Password, secret = true)
-        Field("종료 대기 시간(초)", delayText, { delayText = it.filter(Char::isDigit).take(3) }, "10", KeyboardType.Number)
+        // 값을 고치면 이전 연결 테스트 결과는 지움
+        Field("NAS 주소", url, { url = it; result = null }, "예: 100.101.102.103:8787", KeyboardType.Uri)
+        Field("앱 토큰", token, { token = it; result = null }, "APP_TOKEN 값", KeyboardType.Password, secret = true)
+        Field("종료 대기 시간(초, 0~600)", delayText, { delayText = it.filter(Char::isDigit).take(3) }, "10", KeyboardType.Number)
 
         result?.let { (ok, msg) ->
             Text(msg, color = if (ok) Palette.Green else Palette.Red, fontSize = 14.sp)
@@ -95,14 +96,24 @@ fun SettingsScreen(
         WideButton(if (testing) "확인 중…" else "연결 테스트", Palette.Card, Palette.Text, enabled = !testing) {
             testing = true
             scope.launch {
-                val err = onTest(current())
-                result = if (err == null) true to "NAS 연결 성공" else false to err
-                testing = false
+                try {
+                    val err = onTest(current())
+                    result = if (err == null) true to "NAS 연결 성공" else false to err
+                } finally {
+                    testing = false
+                }
             }
         }
         WideButton("저장", Palette.Green, Palette.Bg, enabled = url.isNotBlank() && token.isNotBlank()) {
             onSave(current())
         }
+
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "홈 화면 위젯: 홈 화면을 길게 누르고 ‘위젯’에서 ‘PC 전원’을 추가하세요.\n" +
+                "빠른 설정 타일: 알림창을 내리고 연필(편집) 버튼을 눌러 ‘PC 전원’ 타일을 끌어 놓으세요.",
+            color = Palette.Dim, fontSize = 13.sp, lineHeight = 19.sp,
+        )
     }
 }
 
