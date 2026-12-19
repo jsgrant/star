@@ -1,0 +1,11 @@
+**/build/
+**/.gradle/
+android-app/local.properties
+android-app/gradle/
+android-app/gradlew*
+pc-agent/bin/
+pc-agent/obj/
+pc-agent/publish/
+pc-agent/out/
+__pycache__/
+dist/
