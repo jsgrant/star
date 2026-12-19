@@ -42,3 +42,16 @@ jobs:
           path: |
             pc-agent/out/PcPowerAgent.exe
             pc-agent/out/install.ps1
+
+  desktop-app:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: "8.0.x" }
+      - run: dotnet publish -c Release -o out
+        working-directory: desktop-app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PcPowerDesktop-windows
+          path: desktop-app/out/PcPowerDesktop.exe

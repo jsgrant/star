@@ -186,7 +186,8 @@ class DesktopWorker
 
 /// <summary>Input from the phone. x/y are 0..1 fractions of the primary screen.</summary>
 /// movewindow: (x, y) 에 있는 창을 (dx, dy) 만큼 이동 (모두 화면 비율)
-record InputEvent(string Type, double? X, double? Y, string? Button, int? Delta, string? Text, string? Key, double? Dx = null, double? Dy = null);
+/// keydown/keyup: vk(가상 키 코드)를 누르거나 뗌 (노트북 프로그램이 실제 키보드를 그대로 전달할 때)
+record InputEvent(string Type, double? X, double? Y, string? Button, int? Delta, string? Text, string? Key, double? Dx = null, double? Dy = null, int? Vk = null);
 
 static class Input
 {
@@ -205,6 +206,14 @@ static class Input
             case "scroll": Mouse(MOUSEEVENTF_WHEEL, (uint)((ev.Delta ?? 0) * 120)); break;
             case "text": TypeText(ev.Text ?? ""); break;
             case "key": PressCombo(ev.Key ?? ""); break;
+            case "keydown":
+            case "keyup":
+                if (ev.Vk is not (> 0 and < 255)) throw new ArgumentException("키 코드가 올바르지 않습니다");
+                var vk = (ushort)ev.Vk.Value;
+                Key(vk, '\0', (ev.Type == "keyup" ? KEYEVENTF_KEYUP : 0) | (Extended.Contains(vk) ? KEYEVENTF_EXTENDEDKEY : 0));
+                break;
+            case "middledown": Move(ev); Mouse(0x20 /* MIDDLEDOWN */); break;
+            case "middleup": Move(ev); Mouse(0x40 /* MIDDLEUP */); break;
             default: throw new ArgumentException("알 수 없는 입력 종류: " + ev.Type);
         }
         return null;
@@ -251,7 +260,8 @@ static class Input
         ["f4"] = 0x73, ["f5"] = 0x74, ["f11"] = 0x7A,
         ["volup"] = 0xAF, ["voldown"] = 0xAE, ["volume up"] = 0xAF, ["volume down"] = 0xAE, ["mute"] = 0xAD, ["playpause"] = 0xB3,
     };
-    private static readonly HashSet<ushort> Extended = [0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2E, 0x5B];
+    // 확장 키: Page Up/Down, End, Home, 방향키, Insert, Delete, Win, 메뉴 키, 숫자패드 /, Num Lock
+    private static readonly HashSet<ushort> Extended = [0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2D, 0x2E, 0x5B, 0x5C, 0x5D, 0x6F, 0x90];
 
     /// <summary>"ctrl+c", "alt+tab", "win+d", "enter" ...</summary>
     private static void PressCombo(string combo)
